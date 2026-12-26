@@ -188,7 +188,7 @@ export class XoppEditorProvider implements CustomReadonlyEditorProvider<XoppDocu
 				}
 			</style>
 			<script>
-				const maxZoom = 3.0;
+				const maxZoom = 10.0;
 				const minZoom = 0.2;
 				const magnify = .5;
 				const minimize = .1;

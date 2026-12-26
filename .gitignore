@@ -6,3 +6,4 @@ node_modules
 debug
 cache
 package-lock.json
+*.xopp
