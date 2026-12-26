@@ -4,6 +4,70 @@ import { CancellationToken, CustomDocument, CustomDocumentOpenContext,
 import * as path from "path";
 import * as cp from "child_process"
 import * as fs from 'fs/promises';
+import * as zlib from 'zlib';
+import { Tokenizer } from 'htmlparser2';
+import { decodeXML, escapeUTF8 } from 'entities';
+
+/** Rewrites background file references so that they keep working once the document is copied elsewhere.
+	xournalpp resolves relative filenames of the `absolute` domain against the document's directory,
+	and those of the `attach` domain as `<document>.<filename>`. */
+function pinBackgrounds(xml : string, docPath : string) : string
+{
+	/** The source ranges to splice, in no particular order */
+	var edits : { from : number, to : number, text : string }[] = [];
+
+	/** The start tag being tokenized */
+	var tag = "";
+	/** Its attributes so far, as source ranges of the raw (still escaped) values */
+	var attrs : { [name : string] : { from : number, to : number } } = {};
+	var attr = "";
+	var value : { from : number, to : number }|null = null;
+
+	function pin() : void
+	{
+		if(tag !== "background" || !("domain" in attrs) || !("filename" in attrs))
+			return;
+
+		const domain = xml.slice(attrs.domain.from, attrs.domain.to);
+		const file = decodeXML(xml.slice(attrs.filename.from, attrs.filename.to));
+		var pinned;
+
+		if(domain === "attach")
+			pinned = docPath + "." + file;
+		else if(domain === "absolute" && !path.isAbsolute(file))
+			pinned = path.resolve(path.dirname(docPath), file);
+		else
+		// nothing to do for absolute paths and page clones
+			return;
+
+		edits.push(
+			{ from: attrs.domain.from, to: attrs.domain.to, text: "absolute" },
+			// escapeUTF8() escapes exactly the predefined entities, leaving the path's own encoding alone
+			{ from: attrs.filename.from, to: attrs.filename.to, text: escapeUTF8(pinned) });
+	}
+
+	const tokenizer = new Tokenizer({ xmlMode: true, decodeEntities: false }, {
+		onopentagname(from, to) { tag = xml.slice(from, to); attrs = {}; },
+		onattribname(from, to) { attr = xml.slice(from, to); value = null; },
+		// a value may be reported in several pieces
+		onattribdata(from, to) { value = { from: value === null ? from : value.from, to: to }; },
+		onattribend() { if(value !== null) attrs[attr] = value; },
+		onopentagend() { pin(); },
+		onselfclosingtag() { pin(); },
+
+		// not markup that can carry a background, but the interface demands all of them
+		onattribentity() {}, oncdata() {}, onclosetag() {}, oncomment() {}, ondeclaration() {},
+		onend() {}, onprocessinginstruction() {}, ontext() {}, ontextentity() {}
+	});
+
+	tokenizer.write(xml);
+	tokenizer.end();
+
+	// spliced back to front so that the pending offsets stay valid
+	return edits
+		.sort((a,b) => b.from - a.from)
+		.reduce((doc, e) => doc.slice(0, e.from) + e.text + doc.slice(e.to), xml);
+}
 
 class XoppDocument implements CustomDocument
 {
@@ -45,6 +109,9 @@ export class XoppEditorProvider implements CustomReadonlyEditorProvider<XoppDocu
 		await fs.mkdir(cacheDir, { recursive: true });
 		const pageLoc = await fs.mkdtemp(cacheDir + path.sep);
 
+		// where the document actually lives, which is what background references are relative to
+		const docPath = uri.fsPath;
+
 		if(typeof openContext.backupId === "string")
 			uri = Uri.parse(openContext.backupId);
 
@@ -54,8 +121,13 @@ export class XoppEditorProvider implements CustomReadonlyEditorProvider<XoppDocu
 		if(uri.scheme !== "file")
 		{
 			tmpFile = true;
-			file = path.join(pageLoc, "temp.xopp");
-			await workspace.fs.copy(uri, Uri.file(file));
+			file = path.join(pageLoc, "temp" + path.extname(uri.path));
+
+			const raw = Buffer.from(await workspace.fs.readFile(uri));
+			const gzipped = raw.length >= 2 && raw[0] === 0x1f && raw[1] === 0x8b;
+			const doc = Buffer.from(pinBackgrounds((gzipped ? zlib.gunzipSync(raw) : raw).toString("utf8"), docPath));
+
+			await fs.writeFile(file, gzipped ? zlib.gzipSync(doc) : doc);
 		}
 		else
 			file = uri.fsPath;
