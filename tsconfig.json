@@ -6,6 +6,11 @@
 		"lib": [
 			"ES2020"
 		],
+		/* modern TypeScript no longer picks these up on its own */
+		"types": [
+			"node",
+			"vscode"
+		],
 		"sourceMap": true,
 		"rootDir": "src",
 		"strict": true,   /* enable all strict type-checking options */
