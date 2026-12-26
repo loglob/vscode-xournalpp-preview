@@ -2,7 +2,7 @@
   "name": "xournalpp-preview",
   "displayName": "xournalpp-preview",
   "description": "Previews Xournalpp .xopp files (read-only)",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "engines": {
     "vscode": "^1.76.0"
   },

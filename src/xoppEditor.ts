@@ -166,7 +166,7 @@ export class XoppEditorProvider implements CustomReadonlyEditorProvider<XoppDocu
 				Uri.joinPath(this.context.extensionUri, "cache", path.basename(document.pageDir as string), f)
 			))
 			.map(f => `<img src="${f}">`)
-			.join("<br/>");
+			.join("");
 
 			// Default localResourceRoots prevents loading from cache, despite listing the extension path.
 		webviewPanel.webview.options = {
@@ -176,11 +176,15 @@ export class XoppEditorProvider implements CustomReadonlyEditorProvider<XoppDocu
 		webviewPanel.webview.html = `<!DOCTYPE html><html lang="en"><head>
 			<meta charset="UTF-8">
 			<style>
-				img:
+				#pages img
 				{
+					// don't cap to viewport for zoom+translate
 					max-width: none;
 					max-height: none;
 					width: 100%;
+					// must have predictable size across zoom levels
+					display: block;
+					margin-bottom: 1%;
 				}
 			</style>
 			<script>
@@ -191,20 +195,32 @@ export class XoppEditorProvider implements CustomReadonlyEditorProvider<XoppDocu
 				var zoomLevel = 1.0;
 
 				document.addEventListener("wheel", evnt => {
-					if(evnt.ctrlKey)
-					{
-						const zoomStep = zoomLevel > 1.0 ? magnify
-							: zoomLevel < 1.0 ? minimize
-								: evnt.deltaY < 0 ? magnify : minimize;
+					if(!evnt.ctrlKey)
+						return;
 
-						zoomLevel -= Math.sign(evnt.deltaY) * zoomStep;
-						zoomLevel = Math.max(minZoom, Math.min(maxZoom, zoomLevel))
-						// zoom by changing container width, the actual zoom property behaves weird
-						document.getElementById("pages").style.width = \`\${zoomLevel * 100}%\`;
+					// otherwise the webview zooms itself on top of this
+					evnt.preventDefault();
 
-						return false;
-					}
-				})
+					const zoomStep = zoomLevel > 1.0 ? magnify
+						: zoomLevel < 1.0 ? minimize
+							: evnt.deltaY < 0 ? magnify : minimize;
+
+					const pages = document.getElementById("pages");
+					// where the cursor sits relative to the corner that the pages scale about
+					const box = pages.getBoundingClientRect();
+					const anchorX = evnt.clientX - box.left;
+					const anchorY = evnt.clientY - box.top;
+					const previous = zoomLevel;
+
+					zoomLevel = Math.max(minZoom, Math.min(maxZoom, zoomLevel - Math.sign(evnt.deltaY) * zoomStep));
+
+					// zoom by changing container width, the actual zoom property behaves weird
+					pages.style.width = \`\${zoomLevel * 100}%\`;
+
+					// that moved the anchored pixel away from the cursor by exactly the change in scale
+					const moved = zoomLevel / previous - 1;
+					window.scrollBy(anchorX * moved, anchorY * moved);
+				}, { passive: false })
 			</script>
 		</head><body><div id="pages">`
 			+ pages
